@@ -90,26 +90,38 @@ export function Stage({ api, control }: { api: PollApi; control?: boolean }) {
   };
   // Phones only let an embedded player (YouTube) start from a tap inside the player itself, so its
   // slide keeps the player uncovered; a plain video file can be played from a tap anywhere.
-  const playPause = () => {
-    const video = document.querySelector<HTMLVideoElement>('.stage .slide-canvas video');
-    if (video) void (video.paused ? video.play().catch(() => {}) : video.pause());
-  };
-  // A swipe changes the slide; a tap goes full screen the first time, then plays or pauses a video.
-  const press = useRef<{ x: number; y: number } | null>(null);
+  // Handle taps on click so custom slide controls can consume them before stage navigation.
+  const press = useRef<{ id: number; x: number; y: number } | null>(null);
+  const tapped = useRef(false);
   const down = (e: React.PointerEvent) => {
-    press.current = { x: e.clientX, y: e.clientY };
+    tapped.current = false;
+    press.current = e.isPrimary && e.button === 0 ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null;
   };
   const up = (e: React.PointerEvent) => {
     const start = press.current;
     press.current = null;
-    if (!start) return;
+    if (!start || start.id !== e.pointerId) return;
     const dx = e.clientX - start.x;
     const dy = e.clientY - start.y;
     if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
       if (canControl) void move(dx < 0 ? 1 : -1);
       return;
     }
-    if (Math.abs(dx) < 12 && Math.abs(dy) < 12 && !firstTap()) playPause();
+    tapped.current = Math.abs(dx) < 12 && Math.abs(dy) < 12;
+  };
+  const tap = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!tapped.current) return;
+    tapped.current = false;
+    if (e.defaultPrevented || (e.target as Element).closest('a, button, iframe') || firstTap()) return;
+    const video = e.currentTarget.querySelector<HTMLVideoElement>('.slide-canvas video');
+    if (video) {
+      if (video.paused) void video.play().catch(() => {});
+      else video.pause();
+      return;
+    }
+    if (!canControl) return;
+    const { left, width } = e.currentTarget.getBoundingClientRect();
+    void move(e.clientX - left < width / 2 ? -1 : 1);
   };
   const goFull = async () => {
     if (document.fullscreenElement || !document.fullscreenEnabled) return;
@@ -124,7 +136,13 @@ export function Stage({ api, control }: { api: PollApi; control?: boolean }) {
   };
   const canFull = typeof document !== 'undefined' && document.fullscreenEnabled && !full;
   return (
-    <div className="stage" onPointerDown={down} onPointerUp={up}>
+    <div
+      className="stage"
+      onPointerDown={down}
+      onPointerUp={up}
+      onPointerCancel={() => { press.current = null; tapped.current = false; }}
+      onClick={tap}
+    >
       {stage ? (
         <SlideFrame
           key={`${stage.deck.id}:${stage.slide.idx}`}
@@ -137,7 +155,7 @@ export function Stage({ api, control }: { api: PollApi; control?: boolean }) {
           <span>Clearview Ward</span>
           <p>{started ? 'Ready when you are.' : 'Connecting…'}</p>
           {canFull && <small>Tap anywhere for full screen</small>}
-          {canControl && <small>Swipe left or right to change slides</small>}
+          {canControl && <small>Tap a side or swipe to change slides</small>}
         </div>
       )}
       {/* For the teacher, a clear layer catches swipes so nothing on the slide swallows them. On a
